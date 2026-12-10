@@ -64,6 +64,7 @@ export function buildIllustrationPrompt(
     "Visual style & complexity (strictly balanced):",
     "- Aim for a refined, modern spot graphic—more expressive than a bare 2-shape icon, but simpler than a busy scene.",
     "- Build the subject out of roughly 6 to 12 clean, well-proportioned geometric or smooth vector shapes: one clear primary silhouette plus 2–4 distinct supporting accent details.",
+    "- Draw ONLY the subject itself as a self-contained object. Do NOT add floating speed lines, motion dashes, light rays, sparkles, bursts, or detached decorative bars around the subject.",
     "- Avoid tiny micro-details, cluttered patterns, hatching, or full background scenery.",
     "",
     "Strict technical & brand rules:",
