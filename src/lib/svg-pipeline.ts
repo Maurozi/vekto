@@ -1,0 +1,245 @@
+import DOMPurify from "isomorphic-dompurify";
+import { differenceCiede2000, formatHex, parse } from "culori";
+import { optimize } from "svgo";
+
+export const DEFAULT_BRAND_PALETTE = [
+  "#FFD600",
+  "#DC226B",
+  "#1E1E1E",
+  "#FFFFFF",
+] as const;
+
+export const BRAND_FONT = "Inter, sans-serif";
+
+const ciede2000 = differenceCiede2000();
+
+const NON_COLOR_VALUES = new Set([
+  "none",
+  "transparent",
+  "currentcolor",
+  "inherit",
+  "initial",
+  "unset",
+]);
+
+function normalizeHex(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || NON_COLOR_VALUES.has(trimmed.toLowerCase())) {
+    return null;
+  }
+  if (trimmed.startsWith("url(")) {
+    return null;
+  }
+  const parsed = parse(trimmed);
+  if (!parsed) {
+    return null;
+  }
+  return formatHex(parsed).toUpperCase();
+}
+
+export function normalizePalette(colors?: readonly string[]): string[] {
+  if (!colors || colors.length === 0) {
+    return [...DEFAULT_BRAND_PALETTE];
+  }
+  const valid = colors
+    .map((c) => normalizeHex(c))
+    .filter((c): c is string => c !== null);
+  return valid.length > 0 ? valid : [...DEFAULT_BRAND_PALETTE];
+}
+
+/**
+ * Wraps the user's input in a balanced instruction for a clean, modern
+ * flat vector graphic (middle ground between minimal icon and detailed illustration).
+ */
+export function buildIllustrationPrompt(
+  userInput: string,
+  colors: readonly string[] = DEFAULT_BRAND_PALETTE,
+): string {
+  const palette = normalizePalette(colors);
+  const colorList = palette.join(", ");
+
+  return [
+    `Create a clean, balanced flat vector illustration representing: "${userInput.trim()}".`,
+    "",
+    "Visual style & complexity (strictly balanced):",
+    "- Aim for a refined, modern spot graphic—more expressive than a bare 2-shape icon, but simpler than a busy scene.",
+    "- Build the subject out of roughly 6 to 12 clean, well-proportioned geometric or smooth vector shapes: one clear primary silhouette plus 2–4 distinct supporting accent details.",
+    "- Avoid tiny micro-details, cluttered patterns, hatching, or full background scenery.",
+    "",
+    "Strict technical & brand rules:",
+    `- Use ONLY these exact HEX colors: ${colorList} (plus 'none' for transparent fills/strokes).`,
+    `- If any text is included, use ONLY the font "${BRAND_FONT}" on all <text> elements.`,
+    "- NO gradients, NO drop shadows, NO textures, NO embedded raster images, and NO additional colors.",
+    '- Output valid, standalone SVG markup (<svg ...>...</svg>) centered in viewBox="0 0 256 256".',
+  ].join("\n");
+}
+
+export function snapToPalette(
+  rawColor: string,
+  palette: readonly string[] = DEFAULT_BRAND_PALETTE,
+): string | null {
+  const normalized = normalizeHex(rawColor);
+  if (!normalized) {
+    return null;
+  }
+
+  const validPalette = normalizePalette(palette);
+  if (validPalette.includes(normalized)) {
+    return normalized;
+  }
+
+  const source = parse(normalized);
+  if (!source) {
+    return null;
+  }
+
+  let best: string = validPalette[0];
+  let bestDistance = Infinity;
+
+  for (const hex of validPalette) {
+    const target = parse(hex);
+    if (!target) continue;
+    const dist = ciede2000(source, target);
+    if (dist < bestDistance) {
+      bestDistance = dist;
+      best = hex;
+    }
+  }
+
+  return best;
+}
+
+function snapColorsInSvg(svg: string, palette: readonly string[]): string {
+  const replaceColor = (value: string): string => {
+    return snapToPalette(value, palette) ?? value;
+  };
+
+  let updated = svg.replace(
+    /\b(fill|stroke)\s*=\s*("([^"]*)"|'([^']*)')/gi,
+    (_match, attr: string, _quoted: string, dVal?: string, sVal?: string) => {
+      const val = dVal ?? sVal ?? "";
+      return `${attr}="${replaceColor(val)}"`;
+    },
+  );
+
+  updated = updated.replace(
+    /\bstyle\s*=\s*"([^"]*)"/gi,
+    (_match, styleContent: string) => {
+      const nextStyle = styleContent.replace(
+        /\b(fill|stroke)\s*:\s*([^;]+)/gi,
+        (_sMatch, prop: string, val: string) => `${prop}: ${replaceColor(val)}`,
+      );
+      return `style="${nextStyle}"`;
+    },
+  );
+
+  return updated;
+}
+
+function enforceBrandFontInSvg(svg: string): string {
+  // Replace font-family="..." attributes on any element
+  let updated = svg.replace(
+    /\bfont-family\s*=\s*("[^"]*"|'[^']*')/gi,
+    `font-family="${BRAND_FONT}"`,
+  );
+
+  // Replace font-family: ... inside style="..."
+  updated = updated.replace(
+    /\bstyle\s*=\s*"([^"]*)"/gi,
+    (_match, styleContent: string) => {
+      const nextStyle = styleContent.replace(
+        /\bfont-family\s*:\s*[^;]+/gi,
+        `font-family: ${BRAND_FONT}`,
+      );
+      return `style="${nextStyle}"`;
+    },
+  );
+
+  // Ensure every <text ...> element without a font-family gets one
+  updated = updated.replace(/<text\b([^>]*)>/gi, (match, attrs: string) => {
+    if (/\bfont-family\b/i.test(attrs)) {
+      return match;
+    }
+    return `<text${attrs} font-family="${BRAND_FONT}">`;
+  });
+
+  return updated;
+}
+
+/**
+ * Sanitizes SVG markup, strips gradients/filters/rasters, snaps all colors
+ * strictly to the selected palette, enforces the brand font, and optimizes with SVGO.
+ */
+export function sanitizeAndEnforceSvg(
+  rawSvg: string,
+  colors: readonly string[] = DEFAULT_BRAND_PALETTE,
+): string {
+  const palette = normalizePalette(colors);
+  const svgMatch = rawSvg.match(/<svg[\s\S]*?<\/svg>/i);
+  const extracted = svgMatch ? svgMatch[0] : rawSvg;
+
+  const sanitized = DOMPurify.sanitize(extracted, {
+    USE_PROFILES: { svg: true },
+    ADD_TAGS: [
+      "svg",
+      "path",
+      "g",
+      "circle",
+      "rect",
+      "polygon",
+      "polyline",
+      "line",
+      "ellipse",
+      "text",
+      "tspan",
+    ],
+    FORBID_TAGS: [
+      "script",
+      "foreignObject",
+      "iframe",
+      "object",
+      "embed",
+      "image",
+      "filter",
+      "linearGradient",
+      "radialGradient",
+    ],
+    FORBID_ATTR: [
+      "onload",
+      "onerror",
+      "onclick",
+      "onmouseover",
+      "onfocus",
+      "filter",
+    ],
+  });
+
+  const stripped = sanitized
+    .replace(/<linearGradient[\s\S]*?<\/linearGradient>/gi, "")
+    .replace(/<radialGradient[\s\S]*?<\/radialGradient>/gi, "")
+    .replace(/<filter[\s\S]*?<\/filter>/gi, "")
+    .replace(/<image\b[^>]*\/?>/gi, "");
+
+  const snapped = snapColorsInSvg(stripped, palette);
+  const withBrandFont = enforceBrandFontInSvg(snapped);
+
+  const optimized = optimize(withBrandFont, {
+    multipass: true,
+    plugins: [
+      {
+        name: "preset-default",
+        params: {
+          overrides: {
+            removeViewBox: false,
+          },
+        },
+      },
+    ],
+  });
+
+  if (!/<svg\b[\s\S]*<\/svg>/i.test(optimized.data)) {
+    throw new Error("Invalid SVG output.");
+  }
+
+  return optimized.data;
+}
