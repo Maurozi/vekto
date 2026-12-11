@@ -2,20 +2,39 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowRight, ArrowUp, Download, RotateCcw } from "lucide-react";
+import { MinimalSelect } from "@/components/MinimalSelect";
 
 const APP_NAME = "vekto";
-const SPLASH_DURATION_MS = 3000;
+const SPLASH_DURATION_MS = 1000;
 const DEFAULT_COLORS = ["#FFD600", "#DC226B", "#1E1E1E", "#FFFFFF"];
 const MAX_HISTORY_ITEMS = 24;
+
+const LOADING_STEPS: Record<"flat" | "icon", readonly string[]> = {
+  flat: [
+    "nadenken",
+    "context begrijpen",
+    "illustratie genereren",
+    "kleuren toepassen",
+    "svg optimaliseren",
+  ],
+  icon: [
+    "nadenken",
+    "context begrijpen",
+    "icoontje genereren",
+    "lijnen verfijnen",
+    "svg optimaliseren",
+  ],
+};
 
 const STORAGE_KEYS = {
   colors: "vekto:colors",
   style: "vekto:style",
+  filled: "vekto:icon-filled",
   history: "vekto:history",
   active: "vekto:active",
 } as const;
 
-type IllustrationStyle = "flat" | "isometric";
+type IllustrationStyle = "flat" | "icon";
 
 interface StoredSvgItem {
   id: string;
@@ -29,9 +48,11 @@ export function MinimalSvgApp() {
   const [prompt, setPrompt] = useState("");
   const [colors, setColors] = useState<string[]>(DEFAULT_COLORS);
   const [style, setStyle] = useState<IllustrationStyle>("flat");
+  const [filled, setFilled] = useState(false);
   const [svg, setSvg] = useState<string | null>(null);
   const [history, setHistory] = useState<StoredSvgItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadingStepIdx, setLoadingStepIdx] = useState(0);
   const [isClosing, setIsClosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<"create" | "history">("create");
@@ -56,8 +77,13 @@ export function MinimalSvgApp() {
       }
 
       const savedStyle = localStorage.getItem(STORAGE_KEYS.style);
-      if (savedStyle === "flat" || savedStyle === "isometric") {
+      if (savedStyle === "flat" || savedStyle === "icon") {
         setStyle(savedStyle);
+      }
+
+      const savedFilled = localStorage.getItem(STORAGE_KEYS.filled);
+      if (savedFilled === "true" || savedFilled === "false") {
+        setFilled(savedFilled === "true");
       }
 
       const savedHistory = localStorage.getItem(STORAGE_KEYS.history);
@@ -85,32 +111,45 @@ export function MinimalSvgApp() {
     }
   }, []);
 
-  // Persist selected colors and style
+  // Persist selected colors, style, and icon fill preference
   useEffect(() => {
     if (!hasHydratedStorage.current) return;
     try {
       localStorage.setItem(STORAGE_KEYS.colors, JSON.stringify(colors));
       localStorage.setItem(STORAGE_KEYS.style, style);
+      localStorage.setItem(STORAGE_KEYS.filled, String(filled));
     } catch {
       // Ignore quota errors
     }
-  }, [colors, style]);
+  }, [colors, style, filled]);
 
-  // Splash screen timer
+  // Splash screen timer: hold centered logo for 1s, then glide it into the header
   useEffect(() => {
-    const fadeTimer = setTimeout(() => {
-      setPhase("fading");
-    }, SPLASH_DURATION_MS - 400);
-
     const readyTimer = setTimeout(() => {
       setPhase("ready");
     }, SPLASH_DURATION_MS);
 
     return () => {
-      clearTimeout(fadeTimer);
       clearTimeout(readyTimer);
     };
   }, []);
+
+  // Advance through playful Dutch generation steps while waiting for the API
+  useEffect(() => {
+    if (!isLoading) {
+      setLoadingStepIdx(0);
+      return;
+    }
+
+    const steps = LOADING_STEPS[style];
+    const interval = setInterval(() => {
+      setLoadingStepIdx((prev) =>
+        prev < steps.length - 1 ? prev + 1 : prev,
+      );
+    }, 2200);
+
+    return () => clearInterval(interval);
+  }, [isLoading, style]);
 
   const persistActive = (nextSvg: string | null, nextPrompt: string) => {
     try {
@@ -142,10 +181,16 @@ export function MinimalSvgApp() {
     setError(null);
 
     try {
+      const activeColors = style === "icon" ? colors.slice(0, 1) : colors;
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: trimmed, colors, style }),
+        body: JSON.stringify({
+          prompt: trimmed,
+          colors: activeColors,
+          style,
+          filled: style === "icon" ? filled : false,
+        }),
       });
 
       const rawText = await res.text();
@@ -233,24 +278,10 @@ export function MinimalSvgApp() {
     }, 500);
   };
 
-  if (phase !== "ready") {
-    return (
-      <main
-        className={`flex min-h-dvh w-full items-center justify-center bg-black transition-all duration-400 ease-out ${
-          phase === "fading" ? "scale-95 opacity-0" : "scale-100 opacity-100"
-        }`}
-      >
-        <h1 className="font-logo animate-subtle-flicker text-4xl font-bold tracking-wide">
-          {APP_NAME}
-        </h1>
-      </main>
-    );
-  }
-
   return (
-    <div className="h-dvh w-full overflow-hidden bg-black text-white">
+    <div className="relative h-dvh w-full overflow-hidden bg-black text-white">
       <div
-        className="w-full transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        className="relative z-10 w-full transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
         style={{
           transform:
             activeView === "history" && history.length > 0
@@ -261,7 +292,7 @@ export function MinimalSvgApp() {
         {/* Primary Full-Viewport Screen */}
         <main
           onWheel={(e) => {
-            if (e.deltaY > 24 && history.length > 0) {
+            if (e.deltaY > 24 && history.length > 0 && phase === "ready") {
               setActiveView("history");
             }
           }}
@@ -269,19 +300,31 @@ export function MinimalSvgApp() {
             touchStartY.current = e.touches[0]?.clientY ?? null;
           }}
           onTouchEnd={(e) => {
-            if (touchStartY.current === null || history.length === 0) return;
+            if (
+              touchStartY.current === null ||
+              history.length === 0 ||
+              phase !== "ready"
+            ) {
+              return;
+            }
             const endY = e.changedTouches[0]?.clientY ?? touchStartY.current;
             if (touchStartY.current - endY > 40) {
               setActiveView("history");
             }
             touchStartY.current = null;
           }}
-          className="animate-screen-enter relative flex h-dvh w-full flex-col items-center justify-center px-6 py-12"
+          className="relative flex h-dvh w-full flex-col items-center justify-center px-6 py-12"
         >
         <div className="flex w-full max-w-xl flex-col items-center">
-          {/* Minimal Brand Mark */}
-          <header className="mb-10">
-            <span className="font-logo text-xl font-bold tracking-wide text-white/80">
+          {/* Shared Brand Mark: glides smoothly from centered splash into header */}
+          <header
+            className={`mb-10 transition-all duration-800 ease-in-out ${
+              phase === "ready"
+                ? "translate-y-0 scale-100 text-white/80"
+                : "translate-y-16 scale-150 text-white"
+            }`}
+          >
+            <span className="font-logo inline-block text-xl font-bold tracking-wide">
               {APP_NAME}
             </span>
           </header>
@@ -289,7 +332,7 @@ export function MinimalSvgApp() {
           {/* Collapsible Centered SVG Preview (fades out & slides logo back down when regenerating or resetting) */}
           <div
             className={`grid w-full transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              svg && !isLoading && !isClosing
+              phase === "ready" && svg && !isLoading && !isClosing
                 ? "grid-rows-[1fr] opacity-100"
                 : "pointer-events-none grid-rows-[0fr] opacity-0"
             }`}
@@ -334,7 +377,14 @@ export function MinimalSvgApp() {
           </div>
 
           {/* Minimalist Prompt Input + Color Swatches */}
-          <form onSubmit={handleSubmit} className="w-full space-y-4">
+          <form
+            onSubmit={handleSubmit}
+            className={`w-full space-y-4 transition-all duration-800 ease-in-out ${
+              phase === "ready"
+                ? "translate-y-0 opacity-100"
+                : "pointer-events-none translate-y-3 opacity-0"
+            }`}
+          >
             <div className="relative flex items-center border-b border-white/20 pb-2 transition-colors focus-within:border-white">
               <span
                 aria-hidden="true"
@@ -358,8 +408,11 @@ export function MinimalSvgApp() {
                 }`}
               />
               {isLoading ? (
-                <span className="animate-subtle-flicker shrink-0 text-xs font-medium tracking-wide">
-                  nadenken
+                <span
+                  key={LOADING_STEPS[style][loadingStepIdx]}
+                  className="animate-step-fade animate-subtle-flicker shrink-0 text-xs font-medium tracking-wide"
+                >
+                  {LOADING_STEPS[style][loadingStepIdx]}
                 </span>
               ) : (
                 <button
@@ -376,49 +429,60 @@ export function MinimalSvgApp() {
             {/* Minimalist Selectable Color Dots & Style Toggle */}
             <div className="flex flex-wrap items-center justify-center gap-6">
               <div className="flex items-center gap-3">
-                {colors.map((color, idx) => (
-                  <label
-                    key={idx}
-                    title={color}
-                    className="relative flex size-6 cursor-pointer items-center justify-center rounded-full border border-white/25 transition duration-200 hover:scale-115 hover:border-white/60"
-                    style={{ backgroundColor: color }}
-                  >
-                    <input
-                      type="color"
-                      aria-label={`Selecteer kleur ${idx + 1} (${color})`}
-                      value={color}
-                      onChange={(e) => handleColorChange(idx, e.target.value)}
-                      className="sr-only"
-                    />
-                  </label>
-                ))}
+                {(style === "icon" ? colors.slice(0, 1) : colors).map(
+                  (color, idx) => (
+                    <label
+                      key={idx}
+                      title={color}
+                      className="relative flex size-6 cursor-pointer items-center justify-center rounded-full border border-white/25 transition duration-200 hover:scale-115 hover:border-white/60"
+                      style={{ backgroundColor: color }}
+                    >
+                      <input
+                        type="color"
+                        aria-label={`Selecteer kleur ${idx + 1} (${color})`}
+                        value={color}
+                        onChange={(e) => handleColorChange(idx, e.target.value)}
+                        className="sr-only"
+                      />
+                    </label>
+                  ),
+                )}
               </div>
 
-              <div
-                role="group"
-                aria-label="Stijl"
-                className="flex items-center gap-3 text-xs"
-              >
-                {(
-                  [
-                    { id: "flat", label: "plat" },
-                    { id: "isometric", label: "isometrisch" },
-                  ] as const
-                ).map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    onClick={() => setStyle(option.id)}
-                    className={`transition duration-200 ${
-                      style === option.id
-                        ? "font-medium text-white"
-                        : "text-white/35 hover:text-white/70"
+              {style === "icon" && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={filled}
+                  onClick={() => setFilled((v) => !v)}
+                  className="inline-flex items-center gap-2 text-xs text-white/70 transition hover:text-white"
+                >
+                  <span>vullen</span>
+                  <span
+                    className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                      filled ? "bg-white" : "bg-white/20"
                     }`}
                   >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
+                    <span
+                      className={`size-3 rounded-full transition-transform duration-200 ${
+                        filled
+                          ? "translate-x-3.5 bg-black"
+                          : "translate-x-0.5 bg-white"
+                      }`}
+                    />
+                  </span>
+                </button>
+              )}
+
+              <MinimalSelect<IllustrationStyle>
+                ariaLabel="Stijl"
+                value={style}
+                onChange={setStyle}
+                options={[
+                  { value: "flat", label: "illustratie" },
+                  { value: "icon", label: "icoontjes" },
+                ]}
+              />
             </div>
 
             {error && (
@@ -435,7 +499,11 @@ export function MinimalSvgApp() {
               type="button"
               onClick={() => setActiveView("history")}
               aria-label="Ga naar eerdere generaties"
-              className="absolute bottom-6 flex items-center gap-1.5 text-xs text-white/40 transition hover:text-white/80"
+              className={`absolute bottom-6 flex items-center gap-1.5 text-xs text-white/40 transition-all duration-800 ease-in-out hover:text-white/80 ${
+                phase === "ready"
+                  ? "opacity-100"
+                  : "pointer-events-none opacity-0"
+              }`}
             >
               <span>eerder ({history.length})</span>
               <ArrowDown className="size-3.5" />

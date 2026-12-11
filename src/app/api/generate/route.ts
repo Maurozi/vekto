@@ -15,11 +15,14 @@ export async function POST(request: Request) {
       prompt?: string;
       colors?: string[];
       style?: IllustrationStyle;
+      filled?: boolean;
     };
     const prompt = body.prompt?.trim() ?? "";
-    const palette = normalizePalette(body.colors);
-    const style: IllustrationStyle =
-      body.style === "isometric" ? "isometric" : "flat";
+    const style: IllustrationStyle = body.style === "icon" ? "icon" : "flat";
+    const filled = Boolean(body.filled);
+    const normalizedColors = normalizePalette(body.colors);
+    const palette =
+      style === "icon" ? normalizedColors.slice(0, 1) : normalizedColors;
 
     if (!prompt) {
       return NextResponse.json(
@@ -49,7 +52,7 @@ export async function POST(request: Request) {
       },
     });
 
-    const wrappedPrompt = buildIllustrationPrompt(prompt, palette, style);
+    const wrappedPrompt = buildIllustrationPrompt(prompt, palette, style, filled);
 
     const response = await ai.models.generateContent({
       model,

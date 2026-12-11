@@ -10,7 +10,7 @@ export const DEFAULT_BRAND_PALETTE = [
 
 export const BRAND_FONT = "Inter, sans-serif";
 
-export type IllustrationStyle = "flat" | "isometric";
+export type IllustrationStyle = "flat" | "icon";
 
 const ciede2000 = differenceCiede2000();
 
@@ -50,27 +50,30 @@ export function normalizePalette(colors?: readonly string[]): string[] {
 
 /**
  * Wraps the user's input in a balanced instruction for a clean, modern
- * flat or isometric vector graphic using only the selected palette colors.
+ * flat vector illustration or web icon using only the selected palette colors.
  */
 export function buildIllustrationPrompt(
   userInput: string,
   colors: readonly string[] = DEFAULT_BRAND_PALETTE,
   style: IllustrationStyle = "flat",
+  filled = false,
 ): string {
   const palette = normalizePalette(colors);
-  const colorList = palette.join(", ");
+  const effectivePalette = style === "icon" ? palette.slice(0, 1) : palette;
+  const colorList = effectivePalette.join(", ");
 
   const styleRules =
-    style === "isometric"
+    style === "icon"
       ? [
-          `Create a clean, balanced isometric 3D vector illustration representing: "${userInput.trim()}".`,
+          `Design a crisp, production-ready web UI vector icon representing: "${userInput.trim()}".`,
           "",
-          "Visual style & isometric rules (strictly balanced):",
-          "- Use true 30-degree isometric projection (clear top, left, and right angled faces) so the object reads with crisp 3D geometric depth.",
-          "- Assign your palette colors to separate the 3 isometric planes clearly (e.g. brightest color on top faces, mid/accent colors on side faces, darkest color for recesses or crisp structural edges).",
-          "- Build the subject out of roughly 8 to 16 clean, aligned <polygon> and <path> planes.",
-          "- Draw ONLY the subject itself as a self-contained object. Do NOT add floating speed lines, motion dashes, light rays, sparkles, bursts, or detached decorative bars around the subject.",
-          "- Avoid tiny micro-details, cluttered patterns, hatching, or full background scenery.",
+          "Visual style & web-icon rules:",
+          '- Optimize for a clean, scalable UI icon grid (centered in viewBox="0 0 256 256") so curves and proportions stay razor-sharp at every size.',
+          filled
+            ? `- Style: SOLID FILLED icon. Use solid filled shapes (fill="${colorList}", stroke="none") with clean negative-space cutouts instead of outlines.`
+            : `- Style: OUTLINE icon. Use uniform bold strokes (stroke="${colorList}", fill="none", stroke-width="18", stroke-linecap="round", stroke-linejoin="round").`,
+          "- Keep the silhouette minimal and unmistakable—roughly 2 to 6 clean paths with balanced negative space.",
+          "- Draw ONLY the icon itself. Do NOT add floating speed lines, motion dashes, light rays, sparkles, or background scenery.",
         ]
       : [
           `Create a clean, balanced flat vector illustration representing: "${userInput.trim()}".`,
