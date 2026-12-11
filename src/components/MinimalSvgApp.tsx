@@ -10,9 +10,12 @@ const MAX_HISTORY_ITEMS = 24;
 
 const STORAGE_KEYS = {
   colors: "vekto:colors",
+  style: "vekto:style",
   history: "vekto:history",
   active: "vekto:active",
 } as const;
+
+type IllustrationStyle = "flat" | "isometric";
 
 interface StoredSvgItem {
   id: string;
@@ -25,6 +28,7 @@ export function MinimalSvgApp() {
   const [phase, setPhase] = useState<"splash" | "fading" | "ready">("splash");
   const [prompt, setPrompt] = useState("");
   const [colors, setColors] = useState<string[]>(DEFAULT_COLORS);
+  const [style, setStyle] = useState<IllustrationStyle>("flat");
   const [svg, setSvg] = useState<string | null>(null);
   const [history, setHistory] = useState<StoredSvgItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -49,6 +53,11 @@ export function MinimalSvgApp() {
         if (Array.isArray(parsed) && parsed.length === 4) {
           setColors(parsed.map(String));
         }
+      }
+
+      const savedStyle = localStorage.getItem(STORAGE_KEYS.style);
+      if (savedStyle === "flat" || savedStyle === "isometric") {
+        setStyle(savedStyle);
       }
 
       const savedHistory = localStorage.getItem(STORAGE_KEYS.history);
@@ -76,15 +85,16 @@ export function MinimalSvgApp() {
     }
   }, []);
 
-  // Persist selected colors
+  // Persist selected colors and style
   useEffect(() => {
     if (!hasHydratedStorage.current) return;
     try {
       localStorage.setItem(STORAGE_KEYS.colors, JSON.stringify(colors));
+      localStorage.setItem(STORAGE_KEYS.style, style);
     } catch {
       // Ignore quota errors
     }
-  }, [colors]);
+  }, [colors, style]);
 
   // Splash screen timer
   useEffect(() => {
@@ -135,7 +145,7 @@ export function MinimalSvgApp() {
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: trimmed, colors }),
+        body: JSON.stringify({ prompt: trimmed, colors, style }),
       });
 
       const rawText = await res.text();
@@ -315,7 +325,7 @@ export function MinimalSvgApp() {
                       className="inline-flex items-center gap-1.5 rounded-full border border-white/15 px-4 py-2.5 text-sm font-medium text-white/75 transition duration-200 hover:border-white/35 hover:text-white active:scale-[0.98]"
                     >
                       <RotateCcw className="size-4" />
-                      New
+                      Nieuw
                     </button>
                   </div>
                 </section>
@@ -349,7 +359,7 @@ export function MinimalSvgApp() {
               />
               {isLoading ? (
                 <span className="animate-subtle-flicker shrink-0 text-xs font-medium tracking-wide">
-                  thinking
+                  nadenken
                 </span>
               ) : (
                 <button
@@ -363,24 +373,52 @@ export function MinimalSvgApp() {
               )}
             </div>
 
-            {/* Minimalist Selectable Color Dots */}
-            <div className="flex items-center justify-center gap-3">
-              {colors.map((color, idx) => (
-                <label
-                  key={idx}
-                  title={color}
-                  className="relative flex size-6 cursor-pointer items-center justify-center rounded-full border border-white/25 transition duration-200 hover:scale-115 hover:border-white/60"
-                  style={{ backgroundColor: color }}
-                >
-                  <input
-                    type="color"
-                    aria-label={`Selecteer kleur ${idx + 1} (${color})`}
-                    value={color}
-                    onChange={(e) => handleColorChange(idx, e.target.value)}
-                    className="sr-only"
-                  />
-                </label>
-              ))}
+            {/* Minimalist Selectable Color Dots & Style Toggle */}
+            <div className="flex flex-wrap items-center justify-center gap-6">
+              <div className="flex items-center gap-3">
+                {colors.map((color, idx) => (
+                  <label
+                    key={idx}
+                    title={color}
+                    className="relative flex size-6 cursor-pointer items-center justify-center rounded-full border border-white/25 transition duration-200 hover:scale-115 hover:border-white/60"
+                    style={{ backgroundColor: color }}
+                  >
+                    <input
+                      type="color"
+                      aria-label={`Selecteer kleur ${idx + 1} (${color})`}
+                      value={color}
+                      onChange={(e) => handleColorChange(idx, e.target.value)}
+                      className="sr-only"
+                    />
+                  </label>
+                ))}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Stijl"
+                className="flex items-center gap-3 text-xs"
+              >
+                {(
+                  [
+                    { id: "flat", label: "plat" },
+                    { id: "isometric", label: "isometrisch" },
+                  ] as const
+                ).map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => setStyle(option.id)}
+                    className={`transition duration-200 ${
+                      style === option.id
+                        ? "font-medium text-white"
+                        : "text-white/35 hover:text-white/70"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {error && (
@@ -399,7 +437,7 @@ export function MinimalSvgApp() {
               aria-label="Ga naar eerdere generaties"
               className="absolute bottom-6 flex items-center gap-1.5 text-xs text-white/40 transition hover:text-white/80"
             >
-              <span>previous ({history.length})</span>
+              <span>eerder ({history.length})</span>
               <ArrowDown className="size-3.5" />
             </button>
           )}
@@ -441,7 +479,7 @@ export function MinimalSvgApp() {
                   className="inline-flex items-center gap-1.5 text-xs text-white/40 transition hover:text-white/80"
                 >
                   <ArrowUp className="size-3.5" />
-                  <span>back</span>
+                  <span>terug</span>
                 </button>
               </div>
               <div className="grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-3">

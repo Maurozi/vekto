@@ -18,7 +18,7 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: "vekto",
-  description: "Minimalist brand-themed SVG illustration generator.",
+  description: "Minimalistische SVG-illustrator.",
 };
 
 export default function RootLayout({

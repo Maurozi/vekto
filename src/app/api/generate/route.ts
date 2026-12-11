@@ -2,63 +2,24 @@ import { GoogleGenAI } from "@google/genai";
 import { NextResponse } from "next/server";
 import {
   buildIllustrationPrompt,
+  type IllustrationStyle,
   normalizePalette,
   sanitizeAndEnforceSvg,
 } from "@/lib/svg-pipeline";
 
 export const maxDuration = 60;
 
-// Skip retrying gemini-nano-banana-3 on every request if it recently returned 429
-let nanoBananaBlockedUntil = 0;
-
-async function generateWithModel(
-  ai: GoogleGenAI,
-  model: string,
-  wrappedPrompt: string,
-): Promise<string | null> {
-  const isNanoBanana = model === "gemini-nano-banana-3";
-
-  const response = await ai.models.generateContent({
-    model,
-    contents: wrappedPrompt,
-    config: isNanoBanana
-      ? {
-          responseModalities: ["TEXT", "IMAGE"],
-          imageConfig: {
-            task: "SVG_LAYERING",
-            background: "TRANSPARENT",
-            imageSize: "1K",
-          } as Record<string, unknown>,
-        }
-      : undefined,
-  });
-
-  const parts = response.candidates?.[0]?.content?.parts ?? [];
-  for (const part of parts) {
-    const mimeType = part.inlineData?.mimeType?.toLowerCase() ?? "";
-    if (mimeType.includes("svg") && part.inlineData?.data) {
-      return Buffer.from(part.inlineData.data, "base64").toString("utf8");
-    }
-    if (part.text && /<svg[\s\S]*?<\/svg>/i.test(part.text)) {
-      return part.text;
-    }
-  }
-
-  if (response.text && /<svg[\s\S]*?<\/svg>/i.test(response.text)) {
-    return response.text;
-  }
-
-  return null;
-}
-
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as {
       prompt?: string;
       colors?: string[];
+      style?: IllustrationStyle;
     };
     const prompt = body.prompt?.trim() ?? "";
     const palette = normalizePalette(body.colors);
+    const style: IllustrationStyle =
+      body.style === "isometric" ? "isometric" : "flat";
 
     if (!prompt) {
       return NextResponse.json(
@@ -78,55 +39,59 @@ export async function POST(request: Request) {
       );
     }
 
-    const configuredModel =
-      process.env.GEMINI_MODEL?.trim() || "gemini-nano-banana-3";
-    const fallbackModel = "gemini-3.1-flash-lite-image";
-    const primaryModel =
-      configuredModel === "gemini-nano-banana-3" &&
-      Date.now() < nanoBananaBlockedUntil
-        ? fallbackModel
-        : configuredModel;
+    const model = process.env.GEMINI_MODEL?.trim() || "gemini-nano-banana-3";
+    const isNanoBanana = model === "gemini-nano-banana-3";
 
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: {
         apiVersion: "v1beta",
-        timeout: 45_000,
+        timeout: 55_000,
       },
     });
 
-    const wrappedPrompt = buildIllustrationPrompt(prompt, palette);
+    const wrappedPrompt = buildIllustrationPrompt(prompt, palette, style);
+
+    const response = await ai.models.generateContent({
+      model,
+      contents: wrappedPrompt,
+      config: isNanoBanana
+        ? {
+            responseModalities: ["TEXT", "IMAGE"],
+            imageConfig: {
+              task: "SVG_LAYERING",
+              background: "TRANSPARENT",
+              imageSize: "1K",
+            } as Record<string, unknown>,
+          }
+        : undefined,
+    });
+
+    const parts = response.candidates?.[0]?.content?.parts ?? [];
     let rawSvg: string | null = null;
 
-    try {
-      rawSvg = await generateWithModel(ai, primaryModel, wrappedPrompt);
-    } catch (err) {
-      const status =
-        typeof err === "object" &&
-        err !== null &&
-        "status" in err &&
-        typeof (err as { status: unknown }).status === "number"
-          ? (err as { status: number }).status
-          : 500;
-
-      const shouldFallback =
-        primaryModel !== fallbackModel &&
-        (status === 429 || status === 504 || status === 503 || status === 500);
-
-      if (shouldFallback) {
-        nanoBananaBlockedUntil = Date.now() + 10 * 60 * 1000;
-        console.warn(
-          `${primaryModel} returned ${status}. Falling back to ${fallbackModel}.`,
-        );
-        rawSvg = await generateWithModel(ai, fallbackModel, wrappedPrompt);
-      } else {
-        throw err;
+    for (const part of parts) {
+      const mimeType = part.inlineData?.mimeType?.toLowerCase() ?? "";
+      if (mimeType.includes("svg") && part.inlineData?.data) {
+        rawSvg = Buffer.from(part.inlineData.data, "base64").toString("utf8");
+        break;
       }
+      if (!rawSvg && part.text && /<svg[\s\S]*?<\/svg>/i.test(part.text)) {
+        rawSvg = part.text;
+      }
+    }
+
+    if (
+      !rawSvg &&
+      response.text &&
+      /<svg[\s\S]*?<\/svg>/i.test(response.text)
+    ) {
+      rawSvg = response.text;
     }
 
     if (!rawSvg) {
       return NextResponse.json(
-        { error: "Geen geldige SVG ontvangen van het model." },
+        { error: "Geen geldige SVG ontvangen van Nano Banana 3." },
         { status: 502 },
       );
     }
@@ -147,7 +112,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "Quota overschreden (429). Probeer het over enkele seconden opnieuw.",
+            "Quota overschreden (429). Controleer je billing/limiet voor gemini-nano-banana-3.",
         },
         { status: 429 },
       );
@@ -157,7 +122,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "De AI-server reageerde te traag (504). Probeer het opnieuw of stel GEMINI_MODEL=gemini-3.1-flash-lite-image in op Vercel.",
+            "De AI-server reageerde te traag (504). Probeer het opnieuw.",
         },
         { status: 504 },
       );

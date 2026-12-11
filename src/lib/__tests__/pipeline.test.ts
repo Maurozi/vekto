@@ -20,6 +20,14 @@ test("buildIllustrationPrompt enforces default and custom colors with flat vecto
   const customPrompt = buildIllustrationPrompt("een blad", customColors);
   assert.ok(customPrompt.includes("#00FF88"));
   assert.ok(customPrompt.includes("#112233"));
+
+  const isoPrompt = buildIllustrationPrompt(
+    "een server",
+    DEFAULT_BRAND_PALETTE,
+    "isometric",
+  );
+  assert.match(isoPrompt, /30-degree isometric projection/i);
+  assert.match(isoPrompt, /een server/);
 });
 
 test("sanitizeAndEnforceSvg strips scripts/gradients/images and snaps colors to selected palette", () => {

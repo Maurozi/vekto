@@ -10,6 +10,8 @@ export const DEFAULT_BRAND_PALETTE = [
 
 export const BRAND_FONT = "Inter, sans-serif";
 
+export type IllustrationStyle = "flat" | "isometric";
+
 const ciede2000 = differenceCiede2000();
 
 const NON_COLOR_VALUES = new Set([
@@ -48,23 +50,40 @@ export function normalizePalette(colors?: readonly string[]): string[] {
 
 /**
  * Wraps the user's input in a balanced instruction for a clean, modern
- * flat vector graphic (middle ground between minimal icon and detailed illustration).
+ * flat or isometric vector graphic using only the selected palette colors.
  */
 export function buildIllustrationPrompt(
   userInput: string,
   colors: readonly string[] = DEFAULT_BRAND_PALETTE,
+  style: IllustrationStyle = "flat",
 ): string {
   const palette = normalizePalette(colors);
   const colorList = palette.join(", ");
 
+  const styleRules =
+    style === "isometric"
+      ? [
+          `Create a clean, balanced isometric 3D vector illustration representing: "${userInput.trim()}".`,
+          "",
+          "Visual style & isometric rules (strictly balanced):",
+          "- Use true 30-degree isometric projection (clear top, left, and right angled faces) so the object reads with crisp 3D geometric depth.",
+          "- Assign your palette colors to separate the 3 isometric planes clearly (e.g. brightest color on top faces, mid/accent colors on side faces, darkest color for recesses or crisp structural edges).",
+          "- Build the subject out of roughly 8 to 16 clean, aligned <polygon> and <path> planes.",
+          "- Draw ONLY the subject itself as a self-contained object. Do NOT add floating speed lines, motion dashes, light rays, sparkles, bursts, or detached decorative bars around the subject.",
+          "- Avoid tiny micro-details, cluttered patterns, hatching, or full background scenery.",
+        ]
+      : [
+          `Create a clean, balanced flat vector illustration representing: "${userInput.trim()}".`,
+          "",
+          "Visual style & complexity (strictly balanced):",
+          "- Aim for a refined, modern spot graphic—more expressive than a bare 2-shape icon, but simpler than a busy scene.",
+          "- Build the subject out of roughly 6 to 12 clean, well-proportioned geometric or smooth vector shapes: one clear primary silhouette plus 2–4 distinct supporting accent details.",
+          "- Draw ONLY the subject itself as a self-contained object. Do NOT add floating speed lines, motion dashes, light rays, sparkles, bursts, or detached decorative bars around the subject.",
+          "- Avoid tiny micro-details, cluttered patterns, hatching, or full background scenery.",
+        ];
+
   return [
-    `Create a clean, balanced flat vector illustration representing: "${userInput.trim()}".`,
-    "",
-    "Visual style & complexity (strictly balanced):",
-    "- Aim for a refined, modern spot graphic—more expressive than a bare 2-shape icon, but simpler than a busy scene.",
-    "- Build the subject out of roughly 6 to 12 clean, well-proportioned geometric or smooth vector shapes: one clear primary silhouette plus 2–4 distinct supporting accent details.",
-    "- Draw ONLY the subject itself as a self-contained object. Do NOT add floating speed lines, motion dashes, light rays, sparkles, bursts, or detached decorative bars around the subject.",
-    "- Avoid tiny micro-details, cluttered patterns, hatching, or full background scenery.",
+    ...styleRules,
     "",
     "Strict technical & brand rules:",
     `- Use ONLY these exact HEX colors: ${colorList} (plus 'none' for transparent fills/strokes).`,
