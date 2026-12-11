@@ -7,7 +7,7 @@ import {
   sanitizeAndEnforceSvg,
 } from "@/lib/svg-pipeline";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 export async function POST(request: Request) {
   try {
@@ -46,7 +46,6 @@ export async function POST(request: Request) {
       apiKey,
       httpOptions: {
         apiVersion: "v1beta",
-        timeout: 55_000,
       },
     });
 
