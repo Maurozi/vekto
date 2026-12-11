@@ -6,7 +6,10 @@ import {
   sanitizeAndEnforceSvg,
 } from "@/lib/svg-pipeline";
 
-export const maxDuration = 300;
+export const maxDuration = 60;
+
+// Skip retrying gemini-nano-banana-3 on every request if it recently returned 429
+let nanoBananaBlockedUntil = 0;
 
 async function generateWithModel(
   ai: GoogleGenAI,
@@ -69,21 +72,26 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "GEMINI_API_KEY ontbreekt. Voeg de sleutel toe aan .env om te genereren.",
+            "GEMINI_API_KEY ontbreekt. Voeg de sleutel toe aan Vercel Environment Variables.",
         },
         { status: 500 },
       );
     }
 
-    const primaryModel =
+    const configuredModel =
       process.env.GEMINI_MODEL?.trim() || "gemini-nano-banana-3";
-    const fallbackModel = "gemini-2.5-flash";
+    const fallbackModel = "gemini-3.1-flash-lite-image";
+    const primaryModel =
+      configuredModel === "gemini-nano-banana-3" &&
+      Date.now() < nanoBananaBlockedUntil
+        ? fallbackModel
+        : configuredModel;
 
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: {
         apiVersion: "v1beta",
-        timeout: 300_000,
+        timeout: 45_000,
       },
     });
 
@@ -101,9 +109,14 @@ export async function POST(request: Request) {
           ? (err as { status: number }).status
           : 500;
 
-      if (status === 429 && primaryModel !== fallbackModel) {
+      const shouldFallback =
+        primaryModel !== fallbackModel &&
+        (status === 429 || status === 504 || status === 503 || status === 500);
+
+      if (shouldFallback) {
+        nanoBananaBlockedUntil = Date.now() + 10 * 60 * 1000;
         console.warn(
-          `${primaryModel} returned 429 (Free Tier limit: 0). Falling back to ${fallbackModel}.`,
+          `${primaryModel} returned ${status}. Falling back to ${fallbackModel}.`,
         );
         rawSvg = await generateWithModel(ai, fallbackModel, wrappedPrompt);
       } else {
@@ -137,6 +150,16 @@ export async function POST(request: Request) {
             "Quota overschreden (429). Probeer het over enkele seconden opnieuw.",
         },
         { status: 429 },
+      );
+    }
+
+    if (status === 504) {
+      return NextResponse.json(
+        {
+          error:
+            "De AI-server reageerde te traag (504). Probeer het opnieuw of stel GEMINI_MODEL=gemini-3.1-flash-lite-image in op Vercel.",
+        },
+        { status: 504 },
       );
     }
 

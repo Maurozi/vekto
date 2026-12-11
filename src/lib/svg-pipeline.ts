@@ -1,4 +1,3 @@
-import DOMPurify from "isomorphic-dompurify";
 import { differenceCiede2000, formatHex, parse } from "culori";
 import { optimize } from "svgo";
 
@@ -138,13 +137,11 @@ function snapColorsInSvg(svg: string, palette: readonly string[]): string {
 }
 
 function enforceBrandFontInSvg(svg: string): string {
-  // Replace font-family="..." attributes on any element
   let updated = svg.replace(
     /\bfont-family\s*=\s*("[^"]*"|'[^']*')/gi,
     `font-family="${BRAND_FONT}"`,
   );
 
-  // Replace font-family: ... inside style="..."
   updated = updated.replace(
     /\bstyle\s*=\s*"([^"]*)"/gi,
     (_match, styleContent: string) => {
@@ -156,7 +153,6 @@ function enforceBrandFontInSvg(svg: string): string {
     },
   );
 
-  // Ensure every <text ...> element without a font-family gets one
   updated = updated.replace(/<text\b([^>]*)>/gi, (match, attrs: string) => {
     if (/\bfont-family\b/i.test(attrs)) {
       return match;
@@ -168,6 +164,30 @@ function enforceBrandFontInSvg(svg: string): string {
 }
 
 /**
+ * Pure-TS SVG sanitizer (avoids jsdom runtime issues in serverless environments).
+ * Strips unsafe tags, event handler attributes, javascript:/data: URIs,
+ * gradients, filters, and embedded raster images.
+ */
+function sanitizeSvgMarkup(rawSvg: string): string {
+  const svgMatch = rawSvg.match(/<svg[\s\S]*?<\/svg>/i);
+  const extracted = svgMatch ? svgMatch[0] : rawSvg;
+
+  return extracted
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "")
+    .replace(/<iframe[\s\S]*?<\/iframe>/gi, "")
+    .replace(/<object[\s\S]*?<\/object>/gi, "")
+    .replace(/<embed\b[^>]*\/?>/gi, "")
+    .replace(/<linearGradient[\s\S]*?<\/linearGradient>/gi, "")
+    .replace(/<radialGradient[\s\S]*?<\/radialGradient>/gi, "")
+    .replace(/<filter[\s\S]*?<\/filter>/gi, "")
+    .replace(/<image\b[^>]*\/?>/gi, "")
+    .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/\s+(?:href|xlink:href)\s*=\s*["']\s*(?:javascript:|data:)[^"']*["']/gi, "")
+    .replace(/\s+filter\s*=\s*("[^"]*"|'[^']*')/gi, "");
+}
+
+/**
  * Sanitizes SVG markup, strips gradients/filters/rasters, snaps all colors
  * strictly to the selected palette, enforces the brand font, and optimizes with SVGO.
  */
@@ -176,52 +196,8 @@ export function sanitizeAndEnforceSvg(
   colors: readonly string[] = DEFAULT_BRAND_PALETTE,
 ): string {
   const palette = normalizePalette(colors);
-  const svgMatch = rawSvg.match(/<svg[\s\S]*?<\/svg>/i);
-  const extracted = svgMatch ? svgMatch[0] : rawSvg;
-
-  const sanitized = DOMPurify.sanitize(extracted, {
-    USE_PROFILES: { svg: true },
-    ADD_TAGS: [
-      "svg",
-      "path",
-      "g",
-      "circle",
-      "rect",
-      "polygon",
-      "polyline",
-      "line",
-      "ellipse",
-      "text",
-      "tspan",
-    ],
-    FORBID_TAGS: [
-      "script",
-      "foreignObject",
-      "iframe",
-      "object",
-      "embed",
-      "image",
-      "filter",
-      "linearGradient",
-      "radialGradient",
-    ],
-    FORBID_ATTR: [
-      "onload",
-      "onerror",
-      "onclick",
-      "onmouseover",
-      "onfocus",
-      "filter",
-    ],
-  });
-
-  const stripped = sanitized
-    .replace(/<linearGradient[\s\S]*?<\/linearGradient>/gi, "")
-    .replace(/<radialGradient[\s\S]*?<\/radialGradient>/gi, "")
-    .replace(/<filter[\s\S]*?<\/filter>/gi, "")
-    .replace(/<image\b[^>]*\/?>/gi, "");
-
-  const snapped = snapColorsInSvg(stripped, palette);
+  const sanitized = sanitizeSvgMarkup(rawSvg);
+  const snapped = snapColorsInSvg(sanitized, palette);
   const withBrandFont = enforceBrandFontInSvg(snapped);
 
   const optimized = optimize(withBrandFont, {

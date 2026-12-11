@@ -138,7 +138,15 @@ export function MinimalSvgApp() {
         body: JSON.stringify({ prompt: trimmed, colors }),
       });
 
-      const data = (await res.json()) as { svg?: string; error?: string };
+      const rawText = await res.text();
+      let data: { svg?: string; error?: string } = {};
+      try {
+        data = JSON.parse(rawText) as { svg?: string; error?: string };
+      } catch {
+        throw new Error(
+          `Serverfout (${res.status}). Controleer of GEMINI_API_KEY is ingesteld in Vercel.`,
+        );
+      }
       if (!res.ok || !data.svg) {
         throw new Error(data.error || "Kon geen SVG genereren.");
       }
